@@ -1,0 +1,543 @@
+
+name: Build MIDI Touch Overlay APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p app/src/main/java/com/example/miditouchoverlay
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "MidiTouchOverlay"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.example.miditouchoverlay"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.example.miditouchoverlay"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">MIDI Touch Overlay</string>
+              <string name="accessibility_description">MIDI Touch Overlay gesture service</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-feature
+                  android:name="android.software.midi"
+                  android:required="false" />
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+              <application
+                  android:allowBackup="false"
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="User-controlled MIDI touch overlay" />
+                  </service>
+
+                  <service
+                      android:name=".MidiTouchAccessibilityService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/accessibility_service_config.xml <<'EOF'
+          <accessibility-service
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/accessibility_description"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="false"
+              android:notificationTimeout="50" />
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="20dp">
+
+              <TextView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="MIDI Touch Overlay"
+                  android:textSize="24sp"
+                  android:textStyle="bold"
+                  android:paddingBottom="20dp" />
+
+              <TextView
+                  android:id="@+id/status"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Durum kontrol ediliyor..."
+                  android:textSize="15sp"
+                  android:paddingBottom="20dp" />
+
+              <Button
+                  android:id="@+id/overlayPermission"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Üstte gösterme izni" />
+
+              <Button
+                  android:id="@+id/accessibilityPermission"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Erişilebilirlik izni" />
+
+              <Button
+                  android:id="@+id/startOverlay"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Paneli başlat" />
+
+              <Button
+                  android:id="@+id/stopOverlay"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Paneli durdur" />
+
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/com/example/miditouchoverlay/MainActivity.kt <<'EOF'
+          package com.example.miditouchoverlay
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.accessibility.AccessibilityManager
+          import android.widget.Button
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private lateinit var status: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+
+                  status = findViewById(R.id.status)
+
+                  findViewById<Button>(R.id.overlayPermission).setOnClickListener {
+                      startActivity(
+                          Intent(
+                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:$packageName")
+                          )
+                      )
+                  }
+
+                  findViewById<Button>(R.id.accessibilityPermission).setOnClickListener {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+
+                  findViewById<Button>(R.id.startOverlay).setOnClickListener {
+                      if (Settings.canDrawOverlays(this)) {
+                          startForegroundService(
+                              Intent(this, OverlayService::class.java)
+                          )
+                      } else {
+                          status.text = "Önce üstte gösterme iznini ver."
+                      }
+                  }
+
+                  findViewById<Button>(R.id.stopOverlay).setOnClickListener {
+                      stopService(Intent(this, OverlayService::class.java))
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  updateStatus()
+              }
+
+              private fun updateStatus() {
+                  val overlay = Settings.canDrawOverlays(this)
+                  val manager =
+                      getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+
+                  val accessibility = manager.getEnabledAccessibilityServiceList(
+                      android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+                  ).any {
+                      it.resolveInfo.serviceInfo.packageName == packageName &&
+                          it.resolveInfo.serviceInfo.name.endsWith(
+                              "MidiTouchAccessibilityService"
+                          )
+                  }
+
+                  status.text =
+                      "Üstte gösterme: ${if (overlay) "Açık" else "Kapalı"}\n" +
+                      "Erişilebilirlik: ${if (accessibility) "Açık" else "Kapalı"}"
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/example/miditouchoverlay/OverlayService.kt <<'EOF'
+          package com.example.miditouchoverlay
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import kotlin.math.abs
+
+          class OverlayService : Service() {
+
+              private lateinit var wm: WindowManager
+              private var toolbar: LinearLayout? = null
+              private val pointViews = mutableMapOf<String, TextView>()
+              private val pointParams = mutableMapOf<String, WindowManager.LayoutParams>()
+              private var editMode = false
+
+              private val prefs by lazy {
+                  getSharedPreferences("midi_touch", Context.MODE_PRIVATE)
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+
+                  if (!Settings.canDrawOverlays(this)) {
+                      stopSelf()
+                      return
+                  }
+
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  createNotification()
+                  createToolbar()
+                  loadPoints()
+              }
+
+              private fun createNotification() {
+                  val channelId = "midi_overlay"
+
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      val channel = NotificationChannel(
+                          channelId,
+                          "MIDI Touch Overlay",
+                          NotificationManager.IMPORTANCE_LOW
+                      )
+                      getSystemService(NotificationManager::class.java)
+                          .createNotificationChannel(channel)
+                  }
+
+                  val notification = if (Build.VERSION.SDK_INT >= 26) {
+                      Notification.Builder(this, channelId)
+                  } else {
+                      Notification.Builder(this)
+                  }.setContentTitle("MIDI Touch Overlay")
+                      .setContentText("Kontrol paneli çalışıyor")
+                      .setSmallIcon(android.R.drawable.ic_media_play)
+                      .build()
+
+                  startForeground(1, notification)
+              }
+
+              private fun params(x: Int, y: Int, width: Int, height: Int) =
+                  WindowManager.LayoutParams(
+                      width,
+                      height,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      this.x = x
+                      this.y = y
+                  }
+
+              private fun createToolbar() {
+                  val bar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      setBackgroundColor(Color.DKGRAY)
+                  }
+
+                  fun addButton(label: String, action: () -> Unit) {
+                      bar.addView(Button(this).apply {
+                          text = label
+                          setOnClickListener { action() }
+                      })
+                  }
+
+                  addButton("+ Nokta") { addPoint(180, 400) }
+
+                  addButton("Düzenle") {
+                      editMode = !editMode
+                      refreshPointLabels()
+                  }
+
+                  addButton("Kaydet") { savePoints() }
+
+                  toolbar = bar
+                  wm.addView(bar, params(20, 100, -2, -2))
+              }
+
+              private fun addPoint(x: Int, y: Int, id: String = java.util.UUID.randomUUID().toString()) {
+                  if (pointViews.containsKey(id)) return
+
+                  val point = TextView(this).apply {
+                      text = "•"
+                      textSize = 34f
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(0xCC1565C0.toInt())
+                  }
+
+                  val lp = params(x, y, 64, 64)
+                  pointViews[id] = point
+                  pointParams[id] = lp
+
+                  var downRawX = 0f
+                  var downRawY = 0f
+                  var startX = 0
+                  var startY = 0
+                  var moved = false
+
+                  point.setOnTouchListener { _, event ->
+                      when (event.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              downRawX = event.rawX
+                              downRawY = event.rawY
+                              startX = lp.x
+                              startY = lp.y
+                              moved = false
+                              true
+                          }
+
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = event.rawX - downRawX
+                              val dy = event.rawY - downRawY
+
+                              if (abs(dx) >= 15 || abs(dy) >= 15) {
+                                  moved = true
+                              }
+
+                              if (moved && editMode) {
+                                  lp.x = startX + dx.toInt()
+                                  lp.y = startY + dy.toInt()
+                                  wm.updateViewLayout(point, lp)
+                              }
+                              true
+                          }
+
+                          MotionEvent.ACTION_UP -> {
+                              val dx = event.rawX - downRawX
+                              val dy = event.rawY - downRawY
+                              val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+
+                              if (distance < 15f) {
+                                  if (editMode) {
+                                      prefs.edit()
+                                          .putString("pending_id", id)
+                                          .apply()
+                                      point.text = "?"
+                                  }
+                              } else if (editMode) {
+                                  savePoints()
+                              }
+                              true
+                          }
+
+                          else -> true
+                      }
+                  }
+
+                  wm.addView(point, lp)
+                  savePoints()
+              }
+
+              private fun refreshPointLabels() {
+                  pointViews.forEach { (id, view) ->
+                      view.text = if (editMode) "•" else {
+                          val note = getNoteForPoint(id)
+                          if (note >= 0) note.toString() else "•"
+                      }
+                  }
+              }
+
+              private fun getNoteForPoint(id: String): Int {
+                  val json = prefs.getString("mappings", "{}") ?: "{}"
+                  return try {
+                      JSONObject(json).optInt(id, -1)
+                  } catch (_: Exception) {
+                      -1
+                  }
+              }
+
+              private fun savePoints() {
+                  val points = JSONArray()
+                  pointParams.forEach { (id, lp) ->
+                      points.put(
+                          JSONObject().apply {
+                              put("id", id)
+                              put("x", lp.x)
+                              put("y", lp.y)
+                          }
+                      )
+                  }
+                  prefs.edit().putString("points", points.toString()).apply()
+              }
+
+              private fun loadPoints() {
+                  val raw = prefs.getString("points", "[]") ?: "[]"
+                  try {
+                      val array = JSONArray(raw)
+                      for (i in 0 until array.length()) {
+                          val item = array.getJSONObject(i)
+                          addPoint(
+                              item.optInt("x"),
+                              item.optInt("y"),
+                              item.getString("id")
+                          )
+                      }
+                  } catch (_: Exception) {
+                  }
+              }
+
+              override fun onDestroy() {
+                  toolbar?.let {
+                      try { wm.removeView(it) } catch (_: Exception) {}
+                  }
+
+                  pointViews.values.forEach {
+                      try { wm.removeView(it) } catch (_: Exception) {}
+                  }
+
+                  pointViews.clear()
+                  pointParams.clear()
+                  super.onDestroy()
+              }
+
+            
